@@ -1,4 +1,4 @@
-const admin = require("../../middleware/firebaseAdmin.js");
+const admin = require("../../middleware/firebaseVerify.js");
 const logger = require("../../middleware/logger.js");
 const { getRecords } = require("../data/getRecords.js");
 const { upsertRecord } = require("../data/upsertRecord.js");
