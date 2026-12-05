@@ -1,6 +1,6 @@
-const admin = require("../../middleware/firebaseVerify.js");
+const admin = require("../../middleware/firebaseAdmin.js");
+const { db } = require("../../data/database.js");
 const logger = require("../../middleware/logger.js");
-const { getRecords } = require("../data/getRecords.js");
 const { upsertRecord } = require("../data/upsertRecord.js");
 const { deleteRecordsBy } = require("../data/deleteRecordsBy.js");
 const { deleteRecord } = require("../data/deleteRecord.js");
@@ -77,9 +77,13 @@ const sendPushToUser = async (userId, type, details = {}) => {
     const config = NOTIFICATION_CONFIG[type];
     if (!Number.isInteger(userId) || !config) return;
 
-    const tokenRows = await getRecords("user_fcm_tokens", userId);
-    if (!tokenRows.result) throw new Error(tokenRows.reason);
-    const rows = tokenRows.data;
+    // A user can have multiple registered devices, so fetch all their tokens.
+    // getRecord() is for a single row and is not suitable for this lookup.
+    const { data: rows, error } = await db
+      .from("user_fcm_tokens")
+      .select("fcm_token")
+      .eq("user_id", userId);
+    if (error) throw error;
     const tokens = [...new Set((rows || []).map((row) => row.fcm_token).filter(Boolean))];
     if (!tokens.length) return;
 
