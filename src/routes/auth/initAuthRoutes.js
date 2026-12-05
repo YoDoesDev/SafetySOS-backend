@@ -5,6 +5,7 @@ const phoneCheckRoute = require("./subs/phoneCheck.js");
 const forgotPasswordLoginRoute = require("./subs/forgotPasswordLogin.js");
 const checkStatusRoute = require("./subs/checkStatus.js");
 const logoutRoute = require("./subs/logout.js");
+const storeFcmTokensRoute = require("./subs/storeFcmTokens.js");
 
 const initAuthRoutes = (app) => {
   app.use(regCheckRoute);
@@ -14,6 +15,7 @@ const initAuthRoutes = (app) => {
   app.use(phoneCheckRoute);
   app.use(forgotPasswordLoginRoute);
   app.use(checkStatusRoute);
+  app.use(storeFcmTokensRoute);
 }
 
 module.exports = initAuthRoutes;

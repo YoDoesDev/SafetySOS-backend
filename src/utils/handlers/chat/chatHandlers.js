@@ -15,10 +15,22 @@ const {
   markMessagesRead,
   getMessageStatuses,
 } = require("./messageQueue.js");
+const {
+  registerPushToken,
+  sendPushToUser,
+} = require("../notifications/pushNotifications.js");
 
 const registerChatHandlers = (socket, { guard, emitToUser }) => {
   // These come from the verified token, never from anything the client sends
   const { userId, username } = socket.data.user;
+  const { deviceId } = socket.data.user;
+
+  socket.on(
+    "register_push_token",
+    guard(socket, async (data, ack) => {
+      ack(await registerPushToken(userId, deviceId, data?.token, data?.platform || "android"));
+    })
+  );
 
   /* ================= CHAT LINKS (requests) ================= */
 
@@ -35,6 +47,22 @@ const registerChatHandlers = (socket, { guard, emitToUser }) => {
         status: r.status,
         user: { userId, username },
       });
+      if (r.status === "pending") {
+        void sendPushToUser(r.otherUserId, "chat_request", {
+          title: "New chat request",
+          body: `${username} sent you a chat request.`,
+          senderId: userId,
+          linkId: r.linkId,
+        });
+      } else if (r.status === "accepted") {
+        // Sending a request back to someone who already requested us accepts their request.
+        void sendPushToUser(r.otherUserId, "chat_request_accepted", {
+          title: "Chat request accepted",
+          body: `${username} accepted your chat request.`,
+          senderId: userId,
+          linkId: r.linkId,
+        });
+      }
       ack({ success: true, linkId: r.linkId, status: r.status });
     })
   );
@@ -52,6 +80,12 @@ const registerChatHandlers = (socket, { guard, emitToUser }) => {
           linkId: r.linkId,
           status: "accepted",
           user: { userId, username },
+        });
+        void sendPushToUser(r.otherUserId, "chat_request_accepted", {
+          title: "Chat request accepted",
+          body: `${username} accepted your chat request.`,
+          senderId: userId,
+          linkId: r.linkId,
         });
       }
       ack({ success: true, linkId: r.linkId, status: r.status });
@@ -96,7 +130,16 @@ const registerChatHandlers = (socket, { guard, emitToUser }) => {
       // Push live. If the receiver is offline nobody hears it, but the message
       // is safe in the queue and arrives via pending_messages.
       // A duplicate means the sender is retrying, so don't push it twice.
-      if (!r.duplicate) emitToUser(to, "new_message", r.message);
+      if (!r.duplicate) {
+        emitToUser(to, "new_message", r.message);
+        void sendPushToUser(to, "message", {
+          title: username || "New message",
+          body: r.message?.text || data?.text || "You have a new message.",
+          senderId: userId,
+          messageId: r.messageId,
+          threadId: r.message?.threadId,
+        });
+      }
 
       ack({ success: true, messageId: r.messageId });
     })
