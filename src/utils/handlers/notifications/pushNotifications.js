@@ -1,4 +1,5 @@
 const admin = require("../../middleware/firebaseVerify.js");
+const { getMessaging } = require("firebase-admin/messaging");
 const { db } = require("../../data/database.js");
 const logger = require("../../middleware/logger.js");
 const { createRecord } = require("../data/createRecord.js");
@@ -151,7 +152,7 @@ const sendPushToUser = async (userId, type, details = {}) => {
     let failureCount = 0;
     for (let start = 0; start < tokens.length; start += MAX_MULTICAST_TOKENS) {
       const batch = tokens.slice(start, start + MAX_MULTICAST_TOKENS);
-      const result = await admin.messaging().sendEachForMulticast({
+      const result = await getMessaging(admin.app()).sendEachForMulticast({
         tokens: batch,
         notification: { title, body },
         data,
