@@ -2,7 +2,7 @@ const express = require("express");
 const router = express.Router();
 
 const authMiddleware = require("../../../utils/middleware/authMiddleware.js");
-const rateLimiter = require("../../../utils/middleware/ratelimit/auth.js");
+const ratelimiter = require("../../../utils/middleware/ratelimit/auth.js");
 const logger = require("../../../utils/middleware/logger.js");
 const {
   registerPushToken,
@@ -10,33 +10,45 @@ const {
 
 router.post(
   "/auth/store-fcm-tokens",
-  rateLimiter,
+  ratelimiter,
   authMiddleware,
   async (req, res) => {
     try {
-      // Take identity/device from the verified session, never from request body.
       const userId = Number(req.user?.userId);
       const deviceId = req.user?.deviceId;
       const { token, platform = "android" } = req.body || {};
 
-      if (!Number.isInteger(userId) || !deviceId) {
+      if (
+        !Number.isInteger(userId) ||
+        typeof deviceId !== "string" ||
+        !deviceId
+      ) {
         return res.status(401).json({
           success: false,
           reason: "Authenticated device information is missing.",
         });
       }
 
-      if (typeof token !== "string" || token.trim().length < 32 || token.length > 4096) {
+      if (
+        typeof token !== "string" ||
+        token.trim().length < 32 ||
+        token.length > 4096
+      ) {
         return res.status(400).json({
           success: false,
           reason: "Invalid push token.",
         });
       }
 
-      const result = await registerPushToken(userId, deviceId, token, platform);
+      const result = await registerPushToken(
+        userId,
+        deviceId,
+        token,
+        platform
+      );
 
       if (!result.success) {
-        return res.status(500).json(result);
+        return res.status(400).json(result);
       }
 
       return res.status(200).json({ success: true });

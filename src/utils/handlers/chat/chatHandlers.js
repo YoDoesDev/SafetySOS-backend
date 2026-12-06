@@ -22,13 +22,19 @@ const {
 
 const registerChatHandlers = (socket, { guard, emitToUser }) => {
   // These come from the verified token, never from anything the client sends
-  const { userId, username } = socket.data.user;
-  const { deviceId } = socket.data.user;
+  const { userId, username, deviceId } = socket.data.user;
 
   socket.on(
     "register_push_token",
     guard(socket, async (data, ack) => {
-      ack(await registerPushToken(userId, deviceId, data?.token, data?.platform || "android"));
+      ack(
+        await registerPushToken(
+          userId,
+          deviceId,
+          data?.token,
+          data?.platform || "android"
+        )
+      );
     })
   );
 
@@ -47,6 +53,7 @@ const registerChatHandlers = (socket, { guard, emitToUser }) => {
         status: r.status,
         user: { userId, username },
       });
+
       if (r.status === "pending") {
         void sendPushToUser(r.otherUserId, "chat_request", {
           title: "New chat request",
@@ -63,6 +70,7 @@ const registerChatHandlers = (socket, { guard, emitToUser }) => {
           linkId: r.linkId,
         });
       }
+
       ack({ success: true, linkId: r.linkId, status: r.status });
     })
   );
@@ -71,7 +79,12 @@ const registerChatHandlers = (socket, { guard, emitToUser }) => {
   socket.on(
     "link_respond",
     guard(socket, async (data, ack) => {
-      const r = await respondToLink(userId, Number(data?.linkId), data?.action);
+      const r = await respondToLink(
+        userId,
+        Number(data?.linkId),
+        data?.action
+      );
+
       if (!r.success) return ack(r);
 
       // Only accepts are announced. Declines and blocks stay silent.
@@ -81,6 +94,7 @@ const registerChatHandlers = (socket, { guard, emitToUser }) => {
           status: "accepted",
           user: { userId, username },
         });
+
         void sendPushToUser(r.otherUserId, "chat_request_accepted", {
           title: "Chat request accepted",
           body: `${username} accepted your chat request.`,
@@ -88,6 +102,7 @@ const registerChatHandlers = (socket, { guard, emitToUser }) => {
           linkId: r.linkId,
         });
       }
+
       ack({ success: true, linkId: r.linkId, status: r.status });
     })
   );
@@ -108,6 +123,7 @@ const registerChatHandlers = (socket, { guard, emitToUser }) => {
     "send_message",
     guard(socket, async (data, ack) => {
       const to = Number(data?.to);
+
       if (!Number.isInteger(to) || to === userId) {
         return ack({ success: false, reason: "Invalid recipient." });
       }
@@ -115,7 +131,10 @@ const registerChatHandlers = (socket, { guard, emitToUser }) => {
       // Only accepted links can message. Same vague error for "not linked" and
       // "blocked", so nobody learns whether they were blocked.
       if (!(await areLinked(userId, to))) {
-        return ack({ success: false, reason: "You can't message this user." });
+        return ack({
+          success: false,
+          reason: "You can't message this user.",
+        });
       }
 
       const r = await enqueueMessage({
@@ -125,6 +144,7 @@ const registerChatHandlers = (socket, { guard, emitToUser }) => {
         clientId: data?.clientId,
         text: data?.text,
       });
+
       if (!r.success) return ack(r);
 
       // Push live. If the receiver is offline nobody hears it, but the message
@@ -132,6 +152,7 @@ const registerChatHandlers = (socket, { guard, emitToUser }) => {
       // A duplicate means the sender is retrying, so don't push it twice.
       if (!r.duplicate) {
         emitToUser(to, "new_message", r.message);
+
         void sendPushToUser(to, "message", {
           title: username || "New message",
           body: r.message?.text || data?.text || "You have a new message.",
@@ -159,18 +180,26 @@ const registerChatHandlers = (socket, { guard, emitToUser }) => {
     "message_ack",
     guard(socket, async (data, ack) => {
       const result = await ackMessages(userId, data?.ids);
+
       if (result.success) {
         const bySender = new Map();
+
         for (const item of result.delivered || []) {
           if (!item.clientId) continue;
+
           const ids = bySender.get(item.senderId) || [];
           ids.push(item.clientId);
           bySender.set(item.senderId, ids);
         }
+
         for (const [senderId, clientIds] of bySender) {
-          emitToUser(senderId, "message_status", { clientIds, status: 2 });
+          emitToUser(senderId, "message_status", {
+            clientIds,
+            status: 2,
+          });
         }
       }
+
       ack(result);
     })
   );
@@ -181,18 +210,26 @@ const registerChatHandlers = (socket, { guard, emitToUser }) => {
     "messages_read",
     guard(socket, async (data, ack) => {
       const result = await markMessagesRead(userId, data?.ids);
+
       if (result.success) {
         const bySender = new Map();
+
         for (const item of result.read || []) {
           if (!item.clientId) continue;
+
           const ids = bySender.get(item.senderId) || [];
           ids.push(item.clientId);
           bySender.set(item.senderId, ids);
         }
+
         for (const [senderId, clientIds] of bySender) {
-          emitToUser(senderId, "message_status", { clientIds, status: 3 });
+          emitToUser(senderId, "message_status", {
+            clientIds,
+            status: 3,
+          });
         }
       }
+
       ack(result);
     })
   );

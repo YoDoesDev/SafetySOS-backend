@@ -1,9 +1,8 @@
 const admin = require("../../middleware/firebaseVerify.js");
 const { db } = require("../../data/database.js");
 const logger = require("../../middleware/logger.js");
+const { createRecord } = require("../data/createRecord.js");
 const { updateRecord } = require("../data/updateRecord.js");
-// const { deleteRecordsBy } = require("../data/deleteRecordsBy.js");
-const { deleteRecord } = require("../data/deleteRecord.js");
 
 const NOTIFICATION_CONFIG = {
   chat_request: {
@@ -30,46 +29,130 @@ const NOTIFICATION_CONFIG = {
 
 const MAX_TITLE_LENGTH = 100;
 const MAX_BODY_LENGTH = 500;
+const MAX_MULTICAST_TOKENS = 500;
 
 const toPushText = (value, fallback, maxLength) =>
-  (typeof value === "string" && value.trim() ? value.trim() : fallback).slice(0, maxLength);
+  (typeof value === "string" && value.trim() ? value.trim() : fallback).slice(
+    0,
+    maxLength
+  );
 
-const registerPushToken = async (userId, deviceId, rawToken, platform = "android") => {
+const registerPushToken = async (
+  userId,
+  deviceId,
+  rawToken,
+  platform = "android"
+) => {
   try {
-    if (!Number.isInteger(userId) || typeof deviceId !== "string" || !deviceId) {
+    if (
+      !Number.isInteger(userId) ||
+      typeof deviceId !== "string" ||
+      !deviceId.trim()
+    ) {
       return { success: false, reason: "Not authenticated." };
     }
-    if (typeof rawToken !== "string" || rawToken.length < 32 || rawToken.length > 4096) {
+
+    const token = typeof rawToken === "string" ? rawToken.trim() : "";
+    if (token.length < 32 || token.length > 4096) {
       return { success: false, reason: "Invalid push token." };
     }
+
     if (!["android", "ios", "web"].includes(platform)) {
       return { success: false, reason: "Invalid platform." };
     }
 
-    const token = rawToken.trim();
-    // FCM tokens rotate. A token belongs to one current account/device only.
-    const removeResult = await deleteRecordsBy("user_fcm_tokens", "fcm_token", token);
-    if (!removeResult.result) return { success: false, reason: removeResult.reason };
+    const cleanDeviceId = deviceId.trim();
 
-    const saveResult = await updateRecord("user_fcm_tokens", {
-      user_id: userId,
-      device_id: deviceId,
+    // An FCM token can move to a different account/device after account changes.
+    const { data: tokenRows, error: lookupError } = await db
+      .from("user_fcm_tokens")
+      .select("id, user_id, device_id")
+      .eq("fcm_token", token);
+
+    if (lookupError) throw lookupError;
+
+    const conflictingIds = (tokenRows || [])
+      .filter(
+        (row) =>
+          row.user_id !== userId || row.device_id !== cleanDeviceId
+      )
+      .map((row) => row.id);
+
+    if (conflictingIds.length > 0) {
+      const { error: deleteError } = await db
+        .from("user_fcm_tokens")
+        .delete()
+        .in("id", conflictingIds);
+
+      if (deleteError) throw deleteError;
+    }
+
+    const { data: existingRow, error: deviceLookupError } = await db
+      .from("user_fcm_tokens")
+      .select("id")
+      .eq("user_id", userId)
+      .eq("device_id", cleanDeviceId)
+      .maybeSingle();
+
+    if (deviceLookupError) throw deviceLookupError;
+
+    const tokenFields = {
       fcm_token: token,
       platform,
       updated_at: new Date().toISOString(),
-    });
-    if (!saveResult.result) return { success: false, reason: saveResult.reason };
+    };
+
+    const saveResult = existingRow
+      ? await updateRecord(
+          "user_fcm_tokens",
+          existingRow.id,
+          tokenFields
+        )
+      : await createRecord("user_fcm_tokens", {
+          user_id: userId,
+          device_id: cleanDeviceId,
+          ...tokenFields,
+        });
+
+    if (!saveResult.result) {
+      return {
+        success: false,
+        reason: saveResult.reason || "Could not register notifications.",
+      };
+    }
+
     return { success: true };
   } catch (error) {
     logger.error("[pushNotifications.registerPushToken] " + error.message);
-    return { success: false, reason: "Could not register notifications." };
+    return {
+      success: false,
+      reason: "Could not register notifications.",
+    };
   }
 };
 
 const removeDevicePushTokens = async (userId, deviceId) => {
-  if (!Number.isInteger(userId) || typeof deviceId !== "string" || !deviceId) return;
-  const result = await deleteRecord("user_fcm_tokens", userId, deviceId);
-  if (!result.result) logger.error("[pushNotifications.removeDevicePushTokens] " + result.reason);
+  if (
+    !Number.isInteger(userId) ||
+    typeof deviceId !== "string" ||
+    !deviceId.trim()
+  ) {
+    return;
+  }
+
+  try {
+    const { error } = await db
+      .from("user_fcm_tokens")
+      .delete()
+      .eq("user_id", userId)
+      .eq("device_id", deviceId.trim());
+
+    if (error) throw error;
+  } catch (error) {
+    logger.error(
+      "[pushNotifications.removeDevicePushTokens] " + error.message
+    );
+  }
 };
 
 const sendPushToUser = async (userId, type, details = {}) => {
@@ -77,53 +160,93 @@ const sendPushToUser = async (userId, type, details = {}) => {
     const config = NOTIFICATION_CONFIG[type];
     if (!Number.isInteger(userId) || !config) return;
 
-    // A user can have multiple registered devices, so fetch all their tokens.
-    // getRecord() is for a single row and is not suitable for this lookup.
     const { data: rows, error } = await db
       .from("user_fcm_tokens")
       .select("fcm_token")
       .eq("user_id", userId);
-    if (error) throw error;
-    const tokens = [...new Set((rows || []).map((row) => row.fcm_token).filter(Boolean))];
-    if (!tokens.length) return;
 
-    const title = toPushText(details.title, config.title, MAX_TITLE_LENGTH);
-    const body = toPushText(details.body, config.body, MAX_BODY_LENGTH);
+    if (error) throw error;
+
+    const tokens = [
+      ...new Set((rows || []).map((row) => row.fcm_token).filter(Boolean)),
+    ];
+
+    if (tokens.length === 0) return;
+
+    const safeDetails =
+      details && typeof details === "object" ? details : {};
+    const title = toPushText(
+      safeDetails.title,
+      config.title,
+      MAX_TITLE_LENGTH
+    );
+    const body = toPushText(
+      safeDetails.body,
+      config.body,
+      MAX_BODY_LENGTH
+    );
+
     const data = { type, title, body };
+
     for (const key of ["senderId", "linkId", "threadId", "messageId"]) {
-      if (details[key] !== undefined && details[key] !== null) {
-        data[key] = String(details[key]);
+      if (safeDetails[key] !== undefined && safeDetails[key] !== null) {
+        data[key] = String(safeDetails[key]);
       }
     }
 
-    const result = await admin.messaging().sendEachForMulticast({
-      tokens,
-      notification: { title, body },
-      data,
-      android: {
-        priority: "high",
-        notification: { channelId: config.channelId },
-      },
-    });
-
     const staleTokens = [];
-    result.responses.forEach((response, index) => {
-      const code = response.error?.code;
-      if (code === "messaging/registration-token-not-registered" ||
-          code === "messaging/invalid-registration-token") {
-        staleTokens.push(tokens[index]);
-      } else if (!response.success) {
-        logger.warn("[pushNotifications.sendPushToUser] FCM send failed: " + code);
-      }
-    });
 
-    if (staleTokens.length) {
-      const cleanup = await deleteRecordsBy("user_fcm_tokens", "fcm_token", staleTokens);
-      if (!cleanup.result) logger.warn("[pushNotifications.cleanup] " + cleanup.reason);
+    for (
+      let start = 0;
+      start < tokens.length;
+      start += MAX_MULTICAST_TOKENS
+    ) {
+      const batch = tokens.slice(start, start + MAX_MULTICAST_TOKENS);
+      const result = await admin.messaging().sendEachForMulticast({
+        tokens: batch,
+        notification: { title, body },
+        data,
+        android: {
+          priority: "high",
+          notification: { channelId: config.channelId },
+        },
+      });
+
+      result.responses.forEach((response, index) => {
+        const code = response.error?.code;
+
+        if (
+          code === "messaging/registration-token-not-registered" ||
+          code === "messaging/invalid-registration-token"
+        ) {
+          staleTokens.push(batch[index]);
+        } else if (!response.success) {
+          logger.warn(
+            "[pushNotifications.sendPushToUser] FCM send failed: " + code
+          );
+        }
+      });
+    }
+
+    if (staleTokens.length > 0) {
+      const { error: cleanupError } = await db
+        .from("user_fcm_tokens")
+        .delete()
+        .in("fcm_token", [...new Set(staleTokens)]);
+
+      if (cleanupError) {
+        logger.warn(
+          "[pushNotifications.cleanup] " + cleanupError.message
+        );
+      }
     }
   } catch (error) {
     logger.error("[pushNotifications.sendPushToUser] " + error.message);
   }
 };
 
-module.exports = { registerPushToken, removeDevicePushTokens, sendPushToUser };
+module.exports = {
+  registerPushToken,
+  removeDevicePushTokens,
+  sendPushToUser,
+};

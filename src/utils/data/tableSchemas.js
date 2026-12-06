@@ -26,6 +26,36 @@ const TABLE_SCHEMAS = {
         
       passwordHash: z.string().min(1, "Password hash cannot be empty")
     })
+  },
+  chat_links: {
+    keys: ["id"],
+    filters: ["id", "requester_id", "receiver_id", "status", "blocked_by"],
+    validator: z.object({
+      id: z.number().int().positive().optional(),
+      requester_id: z.number().int().positive(),
+      receiver_id: z.number().int().positive(),
+      status: z.enum(["pending", "accepted", "blocked"]).default("pending"),
+      blocked_by: z.number().int().positive().nullable().optional(),
+      created_at: z.string().datetime({ offset: true }).optional(),
+      updated_at: z.string().datetime({ offset: true }).optional(),
+    }).refine((link) => link.requester_id !== link.receiver_id, {
+      message: "A user cannot create a chat link with themselves.",
+      path: ["receiver_id"],
+    }),
+  },
+  user_fcm_tokens: {
+    keys: ["id"],
+    filters: ["id", "user_id", "device_id", "fcm_token"],
+    conflictKeys: ["user_id", "device_id"],
+    validator: z.object({
+      id: z.number().int().positive().optional(),
+      user_id: z.number().int().positive(),
+      device_id: z.string().trim().min(1).max(128),
+      fcm_token: z.string().trim().min(32).max(4096),
+      platform: z.enum(["android", "ios", "web"]).default("android"),
+      created_at: z.string().datetime({ offset: true }).optional(),
+      updated_at: z.string().datetime({ offset: true }).optional(),
+    })
   }
 };
 
