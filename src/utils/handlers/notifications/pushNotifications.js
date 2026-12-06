@@ -1,8 +1,8 @@
 const admin = require("../../middleware/firebaseVerify.js");
 const { db } = require("../../data/database.js");
 const logger = require("../../middleware/logger.js");
-const { upsertRecord } = require("../data/upsertRecord.js");
-const { deleteRecordsBy } = require("../data/deleteRecordsBy.js");
+const { updateRecord } = require("../data/updateRecord.js");
+// const { deleteRecordsBy } = require("../data/deleteRecordsBy.js");
 const { deleteRecord } = require("../data/deleteRecord.js");
 
 const NOTIFICATION_CONFIG = {
@@ -51,7 +51,7 @@ const registerPushToken = async (userId, deviceId, rawToken, platform = "android
     const removeResult = await deleteRecordsBy("user_fcm_tokens", "fcm_token", token);
     if (!removeResult.result) return { success: false, reason: removeResult.reason };
 
-    const saveResult = await upsertRecord("user_fcm_tokens", {
+    const saveResult = await updateRecord("user_fcm_tokens", {
       user_id: userId,
       device_id: deviceId,
       fcm_token: token,
