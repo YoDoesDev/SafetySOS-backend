@@ -1,4 +1,4 @@
-const admin = require("../../middleware/firebaseVerify.js");
+const { admin } = require("../../middleware/firebaseVerify.js");
 const { getMessaging } = require("firebase-admin/messaging");
 const { db } = require("../../data/database.js");
 const logger = require("../../middleware/logger.js");

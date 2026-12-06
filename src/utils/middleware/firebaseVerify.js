@@ -45,4 +45,4 @@ const verifyPhoneIdToken = async (idToken, phone) => {
   }
 };
 
-module.exports = { verifyPhoneIdToken };
+module.exports = { verifyPhoneIdToken, admin };
